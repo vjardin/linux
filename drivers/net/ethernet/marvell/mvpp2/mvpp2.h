@@ -870,6 +870,7 @@
 /* Port flags */
 #define MVPP2_F_LOOPBACK		BIT(0)
 #define MVPP2_F_DT_COMPAT		BIT(1)
+#define MVPP22_F_IF_MUSDK		BIT(2)
 
 /* Marvell tag types */
 enum mvpp2_tag_type {
@@ -1266,6 +1267,9 @@ struct mvpp2_port {
 	/* List of steering rules active on that port */
 	struct mvpp2_ethtool_fs *rfs_rules[MVPP2_N_RFS_ENTRIES_PER_FLOW];
 	int n_rfs_rules;
+
+	/* User-space (MUSDK) private config, allocated when toggling mode */
+	void *us_cfg;
 
 	/* Each port has its own view of the rss contexts, so that it can number
 	 * them from 0
