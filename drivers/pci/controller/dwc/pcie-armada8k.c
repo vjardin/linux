@@ -12,7 +12,6 @@
 
 #include <linux/clk.h>
 #include <linux/delay.h>
-#include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -33,7 +32,6 @@ struct armada8k_pcie {
 	struct clk *clk_reg;
 	struct phy *phy[ARMADA8K_PCIE_MAX_LANES];
 	unsigned int phy_count;
-	struct gpio_desc *reset_gpio;
 };
 
 #define PCIE_VENDOR_REGS_OFFSET		0x8000
@@ -155,61 +153,14 @@ static bool armada8k_pcie_link_up(struct dw_pcie *pci)
 	return false;
 }
 
-/*
- * Toggle PERST to reset the PCIe endpoint.
- *
- * The Marvell vendor kernel 5.4 had this as armada8k_pcie_reset_port().
- * It was removed when the driver was refactored for the DWC core split,
- * but some endpoints (e.g. Broadcom BCM5340x) need a PERST cycle to
- * start link training.
- */
-static void armada8k_pcie_reset_port(struct armada8k_pcie *pcie)
-{
-	struct dw_pcie *pci = pcie->pci;
-
-	if (!pcie->reset_gpio)
-		return;
-
-	dev_dbg(pci->dev, "toggling PERST GPIO\n");
-
-	/* Assert PERST (endpoint enters reset) */
-	gpiod_set_value_cansleep(pcie->reset_gpio, 1);
-	udelay(150);
-
-	/* Deassert PERST (endpoint exits reset) */
-	gpiod_set_value_cansleep(pcie->reset_gpio, 0);
-
-	/*
-	 * PCI Express Card Electromechanical Specification (section 2.6.2):
-	 * after PERST# deassert, wait at least 100 ms before accessing
-	 * the device configuration space.
-	 */
-	msleep(100);
-}
-
 static int armada8k_pcie_start_link(struct dw_pcie *pci)
 {
-	struct armada8k_pcie *pcie = to_armada8k_pcie(pci);
 	u32 reg;
 
 	/* Start LTSSM */
 	reg = dw_pcie_readl_dbi(pci, PCIE_GLOBAL_CONTROL_REG);
 	reg |= PCIE_APP_LTSSM_EN;
 	dw_pcie_writel_dbi(pci, PCIE_GLOBAL_CONTROL_REG, reg);
-
-	/*
-	 * On some hardware (e.g. Nodebox10G with BCM5340x), the link
-	 * does not train on the first attempt.  The Marvell vendor
-	 * kernel 5.4 handled this by toggling PERST and retrying.
-	 * Reproduce that behavior here.
-	 */
-	if (dw_pcie_wait_for_link(pci) && pcie->reset_gpio) {
-		dev_info(pci->dev,
-			 "Link not up after reconfiguration, trying port reset\n");
-		armada8k_pcie_reset_port(pcie);
-		if (dw_pcie_wait_for_link(pci))
-			dev_err(pci->dev, "Link not up after reset\n");
-	}
 
 	return 0;
 }
@@ -218,7 +169,6 @@ static int armada8k_pcie_host_init(struct dw_pcie_rp *pp)
 {
 	u32 reg;
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
-	struct armada8k_pcie *pcie = to_armada8k_pcie(pci);
 
 	if (!dw_pcie_link_up(pci)) {
 		/* Disable LTSSM state machine to enable configuration */
@@ -253,9 +203,6 @@ static int armada8k_pcie_host_init(struct dw_pcie_rp *pp)
 	reg |= PCIE_INT_A_ASSERT_MASK | PCIE_INT_B_ASSERT_MASK |
 	       PCIE_INT_C_ASSERT_MASK | PCIE_INT_D_ASSERT_MASK;
 	dw_pcie_writel_dbi(pci, PCIE_GLOBAL_INT_MASK1_REG, reg);
-
-	/* Initial PERST cycle before LTSSM starts */
-	armada8k_pcie_reset_port(pcie);
 
 	return 0;
 }
@@ -367,17 +314,6 @@ static int armada8k_pcie_probe(struct platform_device *pdev)
 	ret = armada8k_pcie_setup_phys(pcie);
 	if (ret)
 		goto fail_clkreg;
-
-	/*
-	 * Get the optional PERST GPIO.  GPIOD_OUT_HIGH asserts reset
-	 * (endpoint held in reset until host_init deasserts it).
-	 */
-	pcie->reset_gpio = devm_gpiod_get_optional(dev, "reset",
-						    GPIOD_OUT_HIGH);
-	if (IS_ERR(pcie->reset_gpio)) {
-		ret = PTR_ERR(pcie->reset_gpio);
-		goto disable_phy;
-	}
 
 	platform_set_drvdata(pdev, pcie);
 
