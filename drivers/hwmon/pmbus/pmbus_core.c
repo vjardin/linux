@@ -708,6 +708,23 @@ const struct pmbus_driver_info *pmbus_get_driver_info(struct i2c_client *client)
 }
 EXPORT_SYMBOL_NS_GPL(pmbus_get_driver_info, "PMBUS");
 
+/*
+ * Accessor for the hwmon class device the pmbus core registered for
+ * this client. Chip drivers running an in-driver alarm-polling work
+ * (lm90-style fallback for boards where SMBALERT is unavailable)
+ * need this to call hwmon_notify_event() on per-sensor *_alarm
+ * attributes -- sysfs_notify against the i2c-client kobj is a no-op
+ * because the attrs live on the child hwmon class device, not the
+ * parent.
+ */
+struct device *pmbus_get_hwmon_device(struct i2c_client *client)
+{
+	struct pmbus_data *data = i2c_get_clientdata(client);
+
+	return data->hwmon_dev;
+}
+EXPORT_SYMBOL_NS_GPL(pmbus_get_hwmon_device, "PMBUS");
+
 static int pmbus_get_status(struct i2c_client *client, int page, int reg)
 {
 	struct pmbus_data *data = i2c_get_clientdata(client);
