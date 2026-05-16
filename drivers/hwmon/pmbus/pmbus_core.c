@@ -676,7 +676,20 @@ static bool __maybe_unused pmbus_check_block_register(struct i2c_client *client,
 {
 	int rv;
 	struct pmbus_data *data = i2c_get_clientdata(client);
+	const struct pmbus_driver_info *info = data->info;
 	char data_buf[I2C_SMBUS_BLOCK_MAX + 2];
+
+	/*
+	 * Symmetric with _pmbus_read_byte_data: let the chip driver mark a
+	 * block register as unsupported by returning -ENXIO from its
+	 * read_byte_data hook. Some silicon stretches SCL indefinitely on
+	 * Block Read of unimplemented MFR_* commands; without this short-
+	 * circuit the debugfs init iteration here wedges the whole i2c
+	 * bus.
+	 */
+	if (info->read_byte_data &&
+	    info->read_byte_data(client, page, reg) == -ENXIO)
+		return false;
 
 	rv = pmbus_read_block_data(client, page, reg, data_buf);
 	if (rv >= 0 && !(data->flags & PMBUS_SKIP_STATUS_CHECK))
